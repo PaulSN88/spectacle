@@ -14,6 +14,12 @@ kconfig_add_kcfg_files(FILENAME_TEST_SRCS GENERATE_MOC ${PROJECT_SOURCE_DIR}/src
 ecm_add_test(
     ${FILENAME_TEST_SRCS}
     TEST_NAME "filename_test"
-    LINK_LIBRARIES  Qt::Test
+    LINK_LIBRARIES Qt::Test
         Qt::PrintSupport KF${QT_MAJOR_VERSION}::I18n KF${QT_MAJOR_VERSION}::ConfigCore KF${QT_MAJOR_VERSION}::GlobalAccel KF${QT_MAJOR_VERSION}::KIOCore KF${QT_MAJOR_VERSION}::WindowSystem KF${QT_MAJOR_VERSION}::XmlGui KF${QT_MAJOR_VERSION}::GuiAddons
+)
+
+ecm_add_test(
+    RotationTest.cpp
+    TEST_NAME "rotation_test"
+    LINK_LIBRARIES Qt::Test Qt::Gui
 )
