@@ -82,6 +82,18 @@ inline qreal draggedRotation(qreal startRotation, const QPointF &center,
     return normalizeAngle(startRotation + qRadiansToDegrees(phi1 - phi0));
 }
 
+// Смещение K для векторов аннотаций после cropCanvas(rect, angle):
+// координаты вектора q (origin — верхний левый угол кропа) -> координаты
+// выровненного изображения o = R(-angle)·q + K. При 0° смещение нулевое.
+inline QPointF annotationOffset(const QSizeF &canvasSize, qreal angleDeg)
+{
+    if (qFuzzyIsNull(angleDeg)) {
+        return {};
+    }
+    const QPointF half(canvasSize.width() / 2, canvasSize.height() / 2);
+    return rotateAround(-half, QPointF(0, 0), -angleDeg) + half;
+}
+
 inline QImage cropRect(const QImage &source, const QRectF &rect, qreal angleDeg, qreal dpr)
 {
     if (rect.width() <= 0 || rect.height() <= 0 || source.isNull()) {

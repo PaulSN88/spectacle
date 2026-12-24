@@ -63,7 +63,7 @@ public:
 
     // Actions that can't be undone
     void clear();
-    void cropCanvas(const QRectF &cropRect);
+    void cropCanvas(const QRectF &cropRect, qreal angleDeg = 0);
     QSizeF canvasSize() const;
 
     void addImage(const CanvasImage &canvasImage);
@@ -101,6 +101,7 @@ Q_SIGNALS:
 
 private:
     friend class SelectedActionWrapper;
+    friend class SpectacleCore; // отладочная аннотация в SPECTACLE_DEBUG_ANNOTATE
 
     void addAction(EditAction *action);
     void permanentlyDeleteAction(EditAction *action);
@@ -113,6 +114,7 @@ private:
     SelectedActionWrapper *m_selectedActionWrapper;
 
     QSizeF m_canvasSize;
+    qreal m_canvasRotation = 0; // поворот рамки кропа (cropCanvas) — для векторов аннотаций
     QVector<EditAction *> m_undoStack;
     QVector<EditAction *> m_redoStack;
     QVector<CanvasImage> m_canvasImages;

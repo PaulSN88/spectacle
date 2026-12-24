@@ -224,6 +224,16 @@ void RotationTest::testGeometryHelpers()
     // обратно -> исходный угол
     const qreal b = RotatedCrop::draggedRotation(a, QPointF(0, 0), QPointF(10, 0), QPointF(0, -10));
     QVERIFY(qFuzzyCompare(b, 10.0));
+
+    // annotationOffset: инварианты аффинного отображения векторов аннотаций
+    const QSizeF s(100, 50);
+    QVERIFY(RotatedCrop::annotationOffset(s, 0) == QPointF(0, 0));
+    const QPointF k = RotatedCrop::annotationOffset(s, 90);
+    QVERIFY2(qAbs(k.x() - 25.0) < 1e-6 && qAbs(k.y() - 75.0) < 1e-6,
+             qPrintable(QStringLiteral("K=(%1,%2), ожидали (25,75)").arg(k.x()).arg(k.y())));
+    // центр кропа -> центр результата
+    const QPointF centerOut = RotatedCrop::rotateAround(QPointF(s.width() / 2, s.height() / 2), QPointF(0, 0), -90) + k;
+    QVERIFY(qAbs(centerOut.x() - 50.0) < 1e-6 && qAbs(centerOut.y() - 25.0) < 1e-6);
 }
 
 void RotationTest::testSelectionRotation()

@@ -625,7 +625,7 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
     }
 
     auto spectacleCore = SpectacleCore::instance();
-    spectacleCore->annotationDocument()->cropCanvas(d->selection->alignedRect(1));
+    spectacleCore->annotationDocument()->cropCanvas(d->selection->alignedRect(1), rotationAngle);
 
     if (KWindowSystem::isPlatformX11()) {
         d->image.setDevicePixelRatio(qGuiApp->devicePixelRatio());

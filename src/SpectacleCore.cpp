@@ -11,6 +11,7 @@
 #include "CommandLineOptions.h"
 #include "ExportManager.h"
 #include "Gui/Annotations/AnnotationViewport.h"
+#include "Gui/Annotations/EditAction.h"
 #include "Gui/CaptureWindow.h"
 #include "Gui/Selection.h"
 #include "Gui/SelectionEditor.h"
@@ -180,6 +181,21 @@ SpectacleCore::SpectacleCore(QObject *parent)
             }
             onScreensScreenshotTaken(imgs);
             SelectionEditor::instance()->applyDebugSelection();
+            // Отладочная аннотация: линия вдоль верхней стороны рамки
+            if (qEnvironmentVariableIsSet("SPECTACLE_DEBUG_ANNOTATE")) {
+                const auto corners = SelectionEditor::instance()->selection()->corners();
+                qDebug() << "ANNOTATE: corners=" << corners << "tool=" << m_annotationDocument->tool();
+                if (corners.size() == 4) {
+                    auto *action = new LineAction(m_annotationDocument->tool(), corners[0]);
+                    action->setEndPoint(corners[1]);
+                    // у свежего AnnotationTool сеттеры-но-op (m_options пуст),
+                    // задаём свойства напрямую на действии
+                    action->setStrokeColor(QColor(200, 60, 60));
+                    action->setStrokeWidth(5);
+                    m_annotationDocument->addAction(action);
+                    qDebug() << "ANNOTATE: добавлено, undoStack=" << m_annotationDocument->undoStackDepth();
+                }
+            }
         });
     }
 
@@ -847,6 +863,9 @@ void SpectacleCore::syncExportImage()
     }
     QRectF imageRect(QPointF(0, 0), m_annotationDocument->canvasSize() * maxDpr);
     const auto &image = m_annotationDocument->renderToImage(imageRect, maxDpr);
+    if (qEnvironmentVariableIsSet("SPECTACLE_DEBUG_DUMP")) {
+        image.save(QStringLiteral("/tmp/export_render.png"));
+    }
     ExportManager::instance()->setImage(image);
 }
 

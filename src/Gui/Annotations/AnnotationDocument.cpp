@@ -6,6 +6,7 @@
 
 #include "AnnotationDocument.h"
 #include "EditAction.h"
+#include "Gui/RotatedCrop.h"
 #include "Utils.h"
 #include "settings.h"
 
@@ -843,8 +844,9 @@ void AnnotationDocument::clear()
     clearImages();
 }
 
-void AnnotationDocument::cropCanvas(const QRectF &cropRect)
+void AnnotationDocument::cropCanvas(const QRectF &cropRect, qreal angleDeg)
 {
+    m_canvasRotation = RotatedCrop::normalizeAngle(angleDeg);
     QVector<EditAction *> filteredUndo;
     QVector<EditAction *> filteredRedo;
     for (auto *ea : std::as_const(m_undoStack)) {
@@ -950,6 +952,14 @@ void AnnotationDocument::paint(QPainter *painter, const QRectF &viewPort, qreal 
 {
     static QList<EditAction *> stopAtAction = QList<EditAction *>();
     const qreal scale = painter->transform().m11();
+#ifdef SPECTACLE_ANNOT_DEBUG
+    qDebug() << "PAINT:" << viewPort << "zoom" << zoomFactor << "actions" << m_undoStack.count()
+             << "rot" << m_canvasRotation;
+    for (auto *ea : std::as_const(m_undoStack)) {
+        qDebug() << "  ea type" << ea->type() << "geom" << ea->visualGeometry()
+                 << "visible" << isActionVisible(ea);
+    }
+#endif
 
     for (const auto &img : qAsConst(m_canvasImages)) {
         if (viewPort.intersects(img.rect)) {
@@ -962,6 +972,13 @@ void AnnotationDocument::paint(QPainter *painter, const QRectF &viewPort, qreal 
 
     painter->scale(zoomFactor, zoomFactor);
     painter->setRenderHints({QPainter::Antialiasing, QPainter::TextAntialiasing});
+    if (!qFuzzyIsNull(m_canvasRotation)) {
+        // Векторы лежат в координатах кропа (q = p_экрана − TL), а изображение
+        // выровнено: o = R(-angle)·q + K. Поворачиваем слой векторов целиком.
+        const QPointF k = RotatedCrop::annotationOffset(m_canvasSize, m_canvasRotation);
+        painter->translate(k);
+        painter->rotate(-m_canvasRotation);
+    }
     for (auto *ea : m_undoStack) {
         if (!stopAtAction.isEmpty() && ea == stopAtAction.last()) {
             painter->scale(scale, scale);
@@ -1022,6 +1039,10 @@ void AnnotationDocument::paint(QPainter *painter, const QRectF &viewPort, qreal 
             }
             const auto &line = la->line().translated(-viewPort.topLeft() + offsetPos);
 
+#ifdef SPECTACLE_ANNOT_DEBUG
+            qDebug() << "LINE case:" << line << "pen" << pen.color().name() << pen.widthF()
+                     << "transform" << painter->transform() << "type" << ea->type();
+#endif
             painter->drawLine(line);
             if (la->type() == Arrow) {
                 painter->drawPolyline(la->arrowHeadPolygon(line));
