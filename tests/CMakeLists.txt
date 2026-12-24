@@ -18,8 +18,14 @@ ecm_add_test(
         Qt::PrintSupport KF${QT_MAJOR_VERSION}::I18n KF${QT_MAJOR_VERSION}::ConfigCore KF${QT_MAJOR_VERSION}::GlobalAccel KF${QT_MAJOR_VERSION}::KIOCore KF${QT_MAJOR_VERSION}::WindowSystem KF${QT_MAJOR_VERSION}::XmlGui KF${QT_MAJOR_VERSION}::GuiAddons
 )
 
+kconfig_add_kcfg_files(ROTATION_TEST_SRCS GENERATE_MOC ${PROJECT_SOURCE_DIR}/src/Gui/SettingsDialog/settings.kcfgc)
+
 ecm_add_test(
     RotationTest.cpp
+    ../src/Gui/Selection.cpp
+    ../src/Gui/SelectionEditor.h
+    ${ROTATION_TEST_SRCS}
     TEST_NAME "rotation_test"
-    LINK_LIBRARIES Qt::Test Qt::Gui
+    LINK_LIBRARIES Qt::Test Qt::Gui Qt::Qml Qt::Quick
+        KF${QT_MAJOR_VERSION}::ConfigCore KF${QT_MAJOR_VERSION}::ConfigGui KF${QT_MAJOR_VERSION}::I18n
 )

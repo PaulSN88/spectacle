@@ -45,6 +45,9 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QScopedPointer>
+#include <QGuiApplication>
+#include <QPainter>
+#include <QPen>
 #include <QScreen>
 #include <QTimer>
 #include <QtMath>
@@ -130,7 +133,7 @@ SpectacleCore::SpectacleCore(QObject *parent)
         ExportManager::instance()->exportImage(autoExportActions(), outputUrl());
         setVideoMode(false);
     });
-    connect(platform, &Platform::newScreensScreenshotTaken, this, [this](const QVector<CanvasImage> &screenImages) {
+    auto onScreensScreenshotTaken = [this](const QVector<CanvasImage> &screenImages) {
         SelectionEditor::instance()->setScreenImages(screenImages);
         m_annotationDocument->clear();
         for (const auto &img : screenImages) {
@@ -146,8 +149,39 @@ SpectacleCore::SpectacleCore(QObject *parent)
 
         initCaptureWindows(CaptureWindow::Image);
         SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
-    });
+    };
+    connect(platform, &Platform::newScreensScreenshotTaken, this, onScreensScreenshotTaken);
     connect(platform, &Platform::newScreenshotFailed, this, &SpectacleCore::onScreenshotFailed);
+
+    // Отладка: SPECTACLE_DEBUG_SELECTION — синтетический снимок экранов,
+    // когда KWin не авторизует настоящий захват (запуск из шелла).
+    if (qEnvironmentVariableIsSet("SPECTACLE_DEBUG_SELECTION")) {
+        QTimer::singleShot(300, this, [this, onScreensScreenshotTaken]() {
+            QVector<CanvasImage> imgs;
+            for (QScreen *screen : QGuiApplication::screens()) {
+                const QRect geo = screen->geometry();
+                QImage img(geo.width() * screen->devicePixelRatio(),
+                           geo.height() * screen->devicePixelRatio(),
+                           QImage::Format_ARGB32);
+                QPainter p(&img);
+                const int cell = 40;
+                p.fillRect(img.rect(), Qt::white);
+                for (int y = 0; y < img.height(); y += cell) {
+                    for (int x = 0; x < img.width(); x += cell) {
+                        if (((x / cell) + (y / cell)) % 2 == 0) {
+                            p.fillRect(x, y, cell, cell, QColor(80, 80, 80));
+                        }
+                    }
+                }
+                p.setPen(QPen(QColor(200, 60, 60), 3));
+                p.drawLine(0, 0, img.width(), img.height());
+                p.end();
+                imgs.append(CanvasImage(img, QRectF(geo.topLeft(), geo.size())));
+            }
+            onScreensScreenshotTaken(imgs);
+            SelectionEditor::instance()->applyDebugSelection();
+        });
+    }
 
     // set up the export manager
     auto exportManager = ExportManager::instance();

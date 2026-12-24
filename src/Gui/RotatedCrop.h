@@ -9,7 +9,9 @@
 #include <QPoint>
 #include <QRectF>
 #include <QTransform>
+#include <QVector>
 
+#include <QtMath>
 #include <cmath>
 
 /**
@@ -24,6 +26,61 @@
  * отображаются пиксели результата в пиксели исходника.
  */
 namespace RotatedCrop {
+
+// Нормализация угла в [0, 360).
+inline qreal normalizeAngle(qreal degrees)
+{
+    qreal d = std::fmod(degrees, 360.0);
+    if (d < 0) {
+        d += 360.0;
+    }
+    return d;
+}
+
+// Поворот точки вокруг центра на deg градусов (соглашение QTransform::rotate:
+// положительный угол — по часовой стрелке в системе координат с осью Y вниз).
+inline QPointF rotateAround(const QPointF &p, const QPointF &center, qreal deg)
+{
+    const qreal a = qDegreesToRadians(deg);
+    const qreal dx = p.x() - center.x();
+    const qreal dy = p.y() - center.y();
+    return QPointF(center.x() + std::cos(a) * dx - std::sin(a) * dy,
+                   center.y() + std::sin(a) * dx + std::cos(a) * dy);
+}
+
+// Охватывающий прямоугольник повёрнутой рамки (для ограничения пределами экрана).
+inline QRectF boundingBox(const QRectF &rect, qreal angleDeg)
+{
+    if (qFuzzyIsNull(angleDeg)) {
+        return rect;
+    }
+    const QPointF c = rect.center();
+    const QVector<QPointF> corners = {
+        rotateAround(QPointF(rect.left(), rect.top()), c, angleDeg),
+        rotateAround(QPointF(rect.right(), rect.top()), c, angleDeg),
+        rotateAround(QPointF(rect.right(), rect.bottom()), c, angleDeg),
+        rotateAround(QPointF(rect.left(), rect.bottom()), c, angleDeg),
+    };
+    qreal minX = corners[0].x(), maxX = minX;
+    qreal minY = corners[0].y(), maxY = minY;
+    for (const QPointF &p : corners) {
+        minX = qMin(minX, p.x());
+        maxX = qMax(maxX, p.x());
+        minY = qMin(minY, p.y());
+        maxY = qMax(maxY, p.y());
+    }
+    return QRectF(minX, minY, maxX - minX, maxY - minY);
+}
+
+// Новый угол при перетаскивании маркера вращения:
+// grabPoint — где маркер был в момент нажатия, mousePoint — текущая позиция.
+inline qreal draggedRotation(qreal startRotation, const QPointF &center,
+                             const QPointF &grabPoint, const QPointF &mousePoint)
+{
+    const qreal phi0 = std::atan2(grabPoint.y() - center.y(), grabPoint.x() - center.x());
+    const qreal phi1 = std::atan2(mousePoint.y() - center.y(), mousePoint.x() - center.x());
+    return normalizeAngle(startRotation + qRadiansToDegrees(phi1 - phi0));
+}
 
 inline QImage cropRect(const QImage &source, const QRectF &rect, qreal angleDeg, qreal dpr)
 {

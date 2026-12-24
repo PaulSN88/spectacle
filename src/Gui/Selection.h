@@ -34,6 +34,13 @@ class Selection : public QObject
 
     Q_PROPERTY(QRectF rect READ rectF WRITE setRect NOTIFY rectChanged FINAL)
 
+    // Поворот рамки в градусах (по часовой стрелке, как QTransform::rotate),
+    // нормализован в [0, 360). Ресурс: rect — недоповёрнутая рамка;
+    // отрисовка и вырезка вращают rect вокруг его центра на rotation.
+    Q_PROPERTY(qreal rotation READ rotation WRITE setRotation NOTIFY rotationChanged FINAL)
+    // Четыре угла повёрнутой рамки: TL, TR, BR, BL (экранные координаты).
+    Q_PROPERTY(QVector<QPointF> corners READ corners NOTIFY cornersChanged FINAL)
+
     Q_PROPERTY(bool empty READ isEmpty NOTIFY emptyChanged() FINAL)
     QML_ANONYMOUS
 
@@ -79,6 +86,11 @@ public:
 
     QRectF rectF() const;
 
+    qreal rotation() const;
+    void setRotation(qreal degrees);
+
+    QVector<QPointF> corners() const;
+
     // The smallest QRect capable of fully containing the real rect
     // while also fitting inside of the SelectionEditor.
     // Optionally set the device pixel ratio.
@@ -116,6 +128,9 @@ Q_SIGNALS:
 
     void rectChanged();
 
+    void rotationChanged();
+    void cornersChanged();
+
     void emptyChanged();
 
 private:
@@ -127,6 +142,7 @@ private:
     void setRect(const QRectF &newRect, int changeTypes);
 
     QRectF selection;
+    qreal m_rotation = 0;
     // mainly exists so that I don't have to qobject_cast the parent
     SelectionEditor *const editor;
 };

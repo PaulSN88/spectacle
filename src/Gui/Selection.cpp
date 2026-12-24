@@ -4,6 +4,7 @@
 
 #include "Selection.h"
 #include "SelectionEditor.h"
+#include "RotatedCrop.h"
 
 #include <QQuickItem>
 #include <QtMath>
@@ -221,6 +222,7 @@ void Selection::setRect(const QRectF &newRect, int changeTypes)
     }
     if (rectChange) {
         Q_EMIT rectChanged();
+        Q_EMIT cornersChanged();
     }
     if (oldRect.isEmpty() != newRect.isEmpty()) {
         Q_EMIT emptyChanged();
@@ -230,6 +232,34 @@ void Selection::setRect(const QRectF &newRect, int changeTypes)
 QRectF Selection::rectF() const
 {
     return selection;
+}
+
+qreal Selection::rotation() const
+{
+    return m_rotation;
+}
+
+void Selection::setRotation(qreal degrees)
+{
+    const qreal normalized = RotatedCrop::normalizeAngle(degrees);
+    if (qFuzzyCompare(m_rotation, normalized)) {
+        return;
+    }
+    m_rotation = normalized;
+    Q_EMIT rotationChanged();
+    Q_EMIT cornersChanged();
+}
+
+QVector<QPointF> Selection::corners() const
+{
+    const QPointF c = selection.center();
+    QVector<QPointF> result;
+    result.reserve(4);
+    result << RotatedCrop::rotateAround(QPointF(selection.left(), selection.top()), c, m_rotation)
+           << RotatedCrop::rotateAround(QPointF(selection.right(), selection.top()), c, m_rotation)
+           << RotatedCrop::rotateAround(QPointF(selection.right(), selection.bottom()), c, m_rotation)
+           << RotatedCrop::rotateAround(QPointF(selection.left(), selection.bottom()), c, m_rotation);
+    return result;
 }
 
 QRect Selection::alignedRect(qreal dpr) const
@@ -275,6 +305,10 @@ bool Selection::isEmpty() const
 
 bool Selection::contains(const QPointF &p) const
 {
+    if (!qFuzzyIsNull(m_rotation)) {
+        // точка внутри повёрнутой рамки: обратно поворачиваем её и проверяем прямую рамку
+        return selection.contains(RotatedCrop::rotateAround(p, selection.center(), -m_rotation));
+    }
     return selection.contains(p);
 }
 

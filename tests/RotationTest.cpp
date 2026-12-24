@@ -3,6 +3,8 @@
  */
 
 #include "Gui/RotatedCrop.h"
+#include "Gui/Selection.h"
+#include "Gui/SelectionEditor.h"
 
 #include <QColor>
 #include <QPainter>
@@ -18,12 +20,36 @@ private Q_SLOTS:
     void testAngleNormalization();
     void testDevicePixelRatio2();
     void testEmptyRect();
+    void testGeometryHelpers();
+    void testSelectionRotation();
 
 private:
     // Синтетический «документ»: сетка + псевдотекст + цветные маркеры по углам rect.
     // scaleF — масштаб содержимого (dpr): 1 или 2; rect и angle — в логических координатах.
     static QImage makeSource(const QRectF &rect, qreal angleDeg = 0.0, int scaleF = 1);
 };
+
+// Заглушки методов SelectionEditor, на которые ссылаются Selection.cpp
+// и moc_SelectionEditor.cpp (SelectionEditor.cpp в этот тест не линкуется).
+qreal SelectionEditor::devicePixelRatio() const { return 1; }
+int SelectionEditor::width() const { return 1920; }
+int SelectionEditor::height() const { return 1080; }
+Selection *SelectionEditor::selection() const { return nullptr; }
+QRect SelectionEditor::screensRect() const { return QRect(); }
+SelectionEditor::MouseLocation SelectionEditor::dragLocation() const { return MouseLocation::None; }
+QRectF SelectionEditor::handlesRect() const { return QRectF(); }
+QVariantList SelectionEditor::handlePoints() const { return {}; }
+QPointF SelectionEditor::rotateHandlePosition() const { return QPointF(); }
+bool SelectionEditor::magnifierAllowed() const { return false; }
+QPointF SelectionEditor::mousePosition() const { return QPointF(); }
+bool SelectionEditor::acceptSelection(ExportManager::Actions) { return false; }
+void SelectionEditor::setScreenImages(const QVector<CanvasImage> &) {}
+bool SelectionEditor::eventFilter(QObject *, QEvent *) { return false; }
+
+// Фиктивный полный тип для ~unique_ptr: настоящий SelectionEditorPrivate
+// определён в SelectionEditor.cpp, который сюда не входит.
+class SelectionEditorPrivate {};
+SelectionEditor::~SelectionEditor() = default;
 
 QImage RotationTest::makeSource(const QRectF &rect, qreal angleDeg, int scaleF)
 {
@@ -167,6 +193,69 @@ void RotationTest::testEmptyRect()
     QVERIFY(RotatedCrop::cropRect(src, QRectF(), 10, 1).isNull());
     QVERIFY(RotatedCrop::cropRect(src, QRectF(0, 0, -5, 10), 10, 1).isNull());
     QVERIFY(RotatedCrop::cropRect(QImage(), QRectF(0, 0, 10, 10), 10, 1).isNull());
+}
+
+void RotationTest::testGeometryHelpers()
+{
+    // normalizeAngle
+    QCOMPARE(RotatedCrop::normalizeAngle(377.0), 17.0);
+    QCOMPARE(RotatedCrop::normalizeAngle(-17.0), 343.0);
+    QCOMPARE(RotatedCrop::normalizeAngle(0.0), 0.0);
+    QCOMPARE(RotatedCrop::normalizeAngle(720.5), 0.5);
+
+    // rotateAround: 90° по часовой (Y вниз): (1,0) -> (0,1)
+    const QPointF r = RotatedCrop::rotateAround(QPointF(1, 0), QPointF(0, 0), 90);
+    QVERIFY(qFuzzyIsNull(r.x()));
+    QVERIFY(qFuzzyCompare(r.y(), 1.0));
+    // центр — неподвижен: точка, вращаемая вокруг самой себя, не меняется
+    const QPointF r2 = RotatedCrop::rotateAround(QPointF(1, 0), QPointF(1, 0), 45);
+    QVERIFY(qFuzzyCompare(r2.x(), 1.0));
+    QVERIFY(qFuzzyIsNull(r2.y()));
+
+    // boundingBox: при 0° — та же рамка; при 90° — повёрнутые границы
+    QCOMPARE(RotatedCrop::boundingBox(QRectF(0, 0, 100, 50), 0.0), QRectF(0, 0, 100, 50));
+    const QRectF box = RotatedCrop::boundingBox(QRectF(0, 0, 100, 50), 90);
+    QVERIFY(qAbs(box.left() - 25.0) < 1e-6 && qAbs(box.top() + 25.0) < 1e-6);
+    QVERIFY(qAbs(box.width() - 50.0) < 1e-6 && qAbs(box.height() - 100.0) < 1e-6);
+
+    // draggedRotation: схватили маркер сверху центра, увели вправо -> +90°
+    const qreal a = RotatedCrop::draggedRotation(10.0, QPointF(0, 0), QPointF(0, -10), QPointF(10, 0));
+    QVERIFY(qFuzzyCompare(a, 100.0));
+    // обратно -> исходный угол
+    const qreal b = RotatedCrop::draggedRotation(a, QPointF(0, 0), QPointF(10, 0), QPointF(0, -10));
+    QVERIFY(qFuzzyCompare(b, 10.0));
+}
+
+void RotationTest::testSelectionRotation()
+{
+    Selection sel(nullptr);
+    sel.setRect(0, 0, 100, 50);
+
+    // нормализация при записи
+    sel.setRotation(377);
+    QVERIFY(qFuzzyCompare(sel.rotation(), 17.0));
+    sel.setRotation(-17);
+    QVERIFY(qFuzzyCompare(sel.rotation(), 343.0));
+
+    // углы при 90°: TL(75,−25), TR(75,75), BR(25,75), BL(25,−25)
+    sel.setRotation(90);
+    const QVector<QPointF> c = sel.corners();
+    QCOMPARE(c.size(), 4);
+    const qreal expected[4][2] = {{75, -25}, {75, 75}, {25, 75}, {25, -25}};
+    for (int i = 0; i < 4; ++i) {
+        QVERIFY2(qFuzzyCompare(c[i].x(), expected[i][0]) && qFuzzyCompare(c[i].y(), expected[i][1]),
+                 qPrintable(QStringLiteral("угол %1: (%2,%3)").arg(i).arg(c[i].x()).arg(c[i].y())));
+    }
+
+    // contains: точка внутри повёрнутой рамки, но вне прямой -> true; вне -> false
+    QVERIFY(sel.contains(QPointF(70, -10)));  // внутри повёрнутого
+    QVERIFY(!sel.contains(QPointF(10, -10))); // вне прямой рамки и повёрнутой
+    QVERIFY(sel.contains(QPointF(50, 25)));   // центр
+
+    // при 0° contains — штатный
+    sel.setRotation(0);
+    QVERIFY(sel.contains(QPointF(50, 25)));
+    QVERIFY(!sel.contains(QPointF(150, 25)));
 }
 
 QTEST_MAIN(RotationTest)

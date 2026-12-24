@@ -52,6 +52,8 @@ MouseArea {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: selectionRectangle.visible ? selectionRectangle.top : parent.bottom
+        // при повороте затемнение рисует rotatedMask (дырка = повёрнутая рамка)
+        visible: Selection.empty || Math.abs(Selection.rotation) <= 0.05
         opacity: if (Selection.empty
             && (annotations.enabled || annotations.document.undoStackDepth > 0)) {
             return 0
@@ -74,6 +76,7 @@ MouseArea {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         visible: selectionRectangle.visible && height > 0
+            && Math.abs(Selection.rotation) <= 0.05
     }
     Overlay { // left
         anchors {
@@ -83,6 +86,7 @@ MouseArea {
             bottom: bottomOverlay.top
         }
         visible: selectionRectangle.visible && height > 0 && width > 0
+            && Math.abs(Selection.rotation) <= 0.05
     }
     Overlay { // right
         anchors {
@@ -92,6 +96,39 @@ MouseArea {
             bottom: bottomOverlay.top
         }
         visible: selectionRectangle.visible && height > 0 && width > 0
+            && Math.abs(Selection.rotation) <= 0.05
+    }
+
+    // Затемнение с дыркой в форме повёрнутой рамки:
+    // заливка всего оверлея минус четырёхугольник углов (destination-out)
+    Canvas {
+        id: rotatedMask
+        visible: !Selection.empty && Math.abs(Selection.rotation) > 0.05
+        anchors.fill: parent
+        // триггеры перерисовки
+        property real cornerTrigger: Selection.corners.length > 0 ? Selection.corners[0].x * 1000 + Selection.corners[0].y : 0
+        property real viewportTrigger: contextWindow.logicalX * 10 + contextWindow.logicalY
+        onCornerTriggerChanged: requestPaint()
+        onViewportTriggerChanged: requestPaint()
+        onPaint: {
+            const ctx = getContext("2d");
+            ctx.clearRect(0, 0, width, height);
+            ctx.fillStyle = Settings.useLightMaskColor ? "rgba(255, 255, 255, 0.5)"
+                                                       : "rgba(0, 0, 0, 0.5)";
+            ctx.fillRect(0, 0, width, height);
+            const c = Selection.corners;
+            if (c.length === 4) {
+                ctx.globalCompositeOperation = "destination-out";
+                ctx.beginPath();
+                ctx.moveTo(c[0].x - contextWindow.logicalX, c[0].y - contextWindow.logicalY);
+                ctx.lineTo(c[1].x - contextWindow.logicalX, c[1].y - contextWindow.logicalY);
+                ctx.lineTo(c[2].x - contextWindow.logicalX, c[2].y - contextWindow.logicalY);
+                ctx.lineTo(c[3].x - contextWindow.logicalX, c[3].y - contextWindow.logicalY);
+                ctx.closePath();
+                ctx.fill();
+                ctx.globalCompositeOperation = "source-over";
+            }
+        }
     }
 
     Rectangle {
@@ -106,6 +143,8 @@ MouseArea {
         y: Selection.y - border.width - contextWindow.logicalY
         width: Selection.width + border.width * 2
         height: Selection.height + border.width * 2
+        rotation: Selection.rotation
+        transformOrigin: Item.Center
 
         LayoutMirroring.enabled: false
         LayoutMirroring.childrenInherit: true
@@ -130,37 +169,72 @@ MouseArea {
             radius: width / 2
         }
 
-        Handle {
-            x: SelectionEditor.handlesRect.x
-            y: SelectionEditor.handlesRect.y
+        Repeater {
+            model: SelectionEditor.handlePoints
+            Handle {
+                x: modelData.x - width / 2
+                y: modelData.y - height / 2
+            }
         }
-        Handle {
-            x: SelectionEditor.handlesRect.x
-            y: SelectionEditor.handlesRect.y + SelectionEditor.handlesRect.height/2 - height/2
+
+        // Ножка от верхней средней ручки к маркеру вращения
+        Rectangle {
+            readonly property real tcX: SelectionEditor.handlePoints.length > 4 ? SelectionEditor.handlePoints[4].x : 0
+            readonly property real tcY: SelectionEditor.handlePoints.length > 4 ? SelectionEditor.handlePoints[4].y : 0
+            x: tcX - width / 2
+            y: tcY - height
+            width: contextWindow.dprRound(1)
+            height: Math.hypot(SelectionEditor.rotateHandlePosition.x - tcX,
+                               SelectionEditor.rotateHandlePosition.y - tcY)
+            rotation: Selection.rotation
+            transformOrigin: Item.Bottom
+            color: palette.highlight
+            opacity: 0.7
+            visible: !Selection.empty && selectionRectangle.visible
         }
-        Handle {
-            x: SelectionEditor.handlesRect.x
-            y: SelectionEditor.handlesRect.y + SelectionEditor.handlesRect.height - height
+
+        // Маркер вращения: ЛКМ + движение — плавный поворот,
+        // двойной клик — сброс угла до 0°, Alt+колесо — шаг 1° (Shift — 0.2°)
+        Item {
+            id: rotateHandle
+            x: SelectionEditor.rotateHandlePosition.x - width / 2
+            y: SelectionEditor.rotateHandlePosition.y - height / 2
+            width: Kirigami.Units.gridUnit
+            height: width
+            visible: !Selection.empty && selectionRectangle.visible
+            Rectangle {
+                anchors.fill: parent
+                radius: width / 2
+                color: palette.highlight
+                border.color: palette.window
+                border.width: contextWindow.dprRound(1)
+            }
+            Rectangle {
+                anchors.centerIn: parent
+                width: parent.width / 3
+                height: width
+                radius: width / 2
+                color: palette.window
+            }
         }
-        Handle {
-            x: SelectionEditor.handlesRect.x + SelectionEditor.handlesRect.width/2 - width/2
-            y: SelectionEditor.handlesRect.y
-        }
-        Handle {
-            x: SelectionEditor.handlesRect.x + SelectionEditor.handlesRect.width/2 - width/2
-            y: SelectionEditor.handlesRect.y + SelectionEditor.handlesRect.height - height
-        }
-        Handle {
-            x: SelectionEditor.handlesRect.x + SelectionEditor.handlesRect.width - width
-            y: SelectionEditor.handlesRect.y + SelectionEditor.handlesRect.height/2 - height/2
-        }
-        Handle {
-            x: SelectionEditor.handlesRect.x + SelectionEditor.handlesRect.width - width
-            y: SelectionEditor.handlesRect.y
-        }
-        Handle {
-            x: SelectionEditor.handlesRect.x + SelectionEditor.handlesRect.width - width
-            y: SelectionEditor.handlesRect.y + SelectionEditor.handlesRect.height - height
+
+        // Текущий угол (знак: кратчайший, −180°…180°);
+        // у края экрана подпись прижимается, чтобы не обрезаться
+        Text {
+            id: angleLabel
+            readonly property real hx: SelectionEditor.rotateHandlePosition.x
+            readonly property real hy: SelectionEditor.rotateHandlePosition.y
+            readonly property real m: Kirigami.Units.smallSpacing
+            readonly property real shown: Selection.rotation > 180 ? Selection.rotation - 360 : Selection.rotation
+            text: shown.toFixed(1) + "°"
+            x: Math.min(hx + m * 2, SelectionEditor.screensRect.right - width - m)
+            y: (hy - height / 2 >= SelectionEditor.screensRect.top + m)
+                ? hy - height / 2
+                : hy + m // места сверху нет — подпись под маркером
+            color: palette.windowText
+            style: Text.Outline
+            styleColor: Qt.rgba(palette.window.r, palette.window.g, palette.window.b, 0.85)
+            visible: !Selection.empty && Math.abs(Selection.rotation) > 0.05
         }
     }
 

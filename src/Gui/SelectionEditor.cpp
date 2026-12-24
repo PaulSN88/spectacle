@@ -7,6 +7,7 @@
 #include "SelectionEditor.h"
 
 #include "Annotations/AnnotationDocument.h"
+#include "RotatedCrop.h"
 #include "SpectacleCore.h"
 #include "settings.h"
 #include "spectacle_gui_debug.h"
@@ -22,6 +23,7 @@
 #include <QPixmapCache>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QWheelEvent>
 #include <QtMath>
 #include <qnamespace.h>
 
@@ -38,6 +40,11 @@ static constexpr int s_handleRadiusTouch = 12;
 static constexpr qreal s_increaseDragAreaFactor = 2.0;
 static constexpr int s_minSpacingBetweenHandles = 20;
 static constexpr int s_borderDragAreaSize = 10;
+// зазор между верхней средней ручкой и маркером вращения
+static constexpr qreal s_rotateHandleGap = 14;
+// шаг поворота колесом: обычный и точный (Shift)
+static constexpr qreal s_rotateWheelStep = 1.0;
+static constexpr qreal s_rotateWheelFineStep = 0.2;
 
 static constexpr int s_magnifierLargeStep = 15;
 
@@ -97,6 +104,12 @@ public:
     // Midpoints of handles
     QVector<QPointF> handlePositions = QVector<QPointF>{8};
     QRectF handlesRect;
+    QVariantList handlePointsList;
+    QPointF rotateHandlePos;
+    // состояние перетаскивания с поворотом
+    QPointF dragAnchor;        // закреплённый противоположный угол/центр стороны
+    qreal rotateStartAngle = 0;
+    qreal aspectRatio = 1;
     // Radius of handles is either handleRadiusMouse or handleRadiusTouch
     qreal handleRadius = s_handleRadiusMouse;
     qreal penWidth = 1;
@@ -177,14 +190,50 @@ void SelectionEditorPrivate::updateHandlePositions()
     // left-center handle
     handlePositions[7] = QPointF{left - offset - offsetLeft, centerY};
 
+    // поворот всех ручек вместе с рамкой
+    const qreal angle = selection->rotation();
+    if (!qFuzzyIsNull(angle)) {
+        const QPointF center = selection->rectF().center();
+        for (int i = 0; i < 8; ++i) {
+            handlePositions[i] = RotatedCrop::rotateAround(handlePositions[i], center, angle);
+        }
+    }
+
+    // маркер вращения: над серединой верхней стороны, вдоль её нормали
+    const qreal handleDist = 2 * handleRadius + s_rotateHandleGap;
+    const qreal aRad = qDegreesToRadians(angle);
+    QPointF newRotatePos(handlePositions[4].x() + handleDist * std::sin(aRad),
+                         handlePositions[4].y() - handleDist * std::cos(aRad));
+
+    // ручки не должны уезжать за край экрана (как в штатном коде — внутрь рамки)
+    const QRectF screenF(screensRect);
+    auto clampToScreen = [this, &screenF](QPointF &p) {
+        p.setX(qBound(screenF.left() + handleRadius, p.x(), screenF.right() - handleRadius));
+        p.setY(qBound(screenF.top() + handleRadius, p.y(), screenF.bottom() - handleRadius));
+    };
+    for (int i = 0; i < 8; ++i) {
+        clampToScreen(handlePositions[i]);
+    }
+    clampToScreen(newRotatePos);
+
+    QVariantList newPoints;
+    newPoints.reserve(8);
+    for (int i = 0; i < 8; ++i) {
+        newPoints.append(QVariant::fromValue(handlePositions[i]));
+    }
+
     QPointF radiusOffset = {handleRadius, handleRadius};
     QRectF newHandlesRect = {handlePositions[0] - radiusOffset, // top left
                              handlePositions[2] + radiusOffset}; // bottom right
-    if (handlesRect == newHandlesRect) {
+    if (handlesRect == newHandlesRect && handlePointsList == newPoints && rotateHandlePos == newRotatePos) {
         return;
     }
     handlesRect = newHandlesRect;
+    handlePointsList = newPoints;
+    rotateHandlePos = newRotatePos;
     Q_EMIT q->handlesRectChanged();
+    Q_EMIT q->handlePointsChanged();
+    Q_EMIT q->rotateHandlePositionChanged();
 }
 
 int SelectionEditorPrivate::boundsLeft(int newTopLeftX, const bool mouse)
@@ -301,6 +350,8 @@ void SelectionEditorPrivate::setMouseCursor(QQuickItem *item, const QPointF &pos
         item->setCursor(Qt::SizeVerCursor);
     } else if (MouseLocation::RightOrLeft & mouseState) {
         item->setCursor(Qt::SizeHorCursor);
+    } else if (mouseState == MouseLocation::Rotate) {
+        item->setCursor(Qt::SizeAllCursor);
     } else {
         item->setCursor(Qt::OpenHandCursor);
     }
@@ -308,6 +359,9 @@ void SelectionEditorPrivate::setMouseCursor(QQuickItem *item, const QPointF &pos
 
 SelectionEditor::MouseLocation SelectionEditorPrivate::mouseLocation(const QPointF &pos) const
 {
+    if (isPointInsideCircle(rotateHandlePos, handleRadius * 2.5, pos)) {
+        return MouseLocation::Rotate;
+    }
     if (isPointInsideCircle(handlePositions[0], handleRadius * s_increaseDragAreaFactor, pos)) {
         return MouseLocation::TopLeft;
     }
@@ -372,6 +426,10 @@ SelectionEditor::SelectionEditor(QObject *parent)
         d->updateHandlePositions();
     });
 
+    connect(d->selection.get(), &Selection::rotationChanged, this, [this](){
+        d->updateHandlePositions();
+    });
+
     if (Settings::rememberLastRectangularRegion() == Settings::Always) {
         QRectF cropRegion = Settings::cropRegion();
         if (!cropRegion.isEmpty()) {
@@ -382,7 +440,24 @@ SelectionEditor::SelectionEditor(QObject *parent)
             d->selection->setRect(cropRegion.intersected(QRectF(d->screensRect.x(), d->screensRect.y(), d->screensRect.width(), d->screensRect.height())));
         }
     }
+
+    applyDebugSelection();
 }
+
+void SelectionEditor::applyDebugSelection()
+{
+    // отладочная предустановка выделения: SPECTACLE_DEBUG_SELECTION=x,y,w,h,angle
+    if (const QByteArray dbg = qgetenv("SPECTACLE_DEBUG_SELECTION"); !dbg.isEmpty()) {
+        const QList<QByteArray> parts = dbg.split(',');
+        if (parts.size() == 5) {
+            d->selection->setRect(QRectF(parts[0].toDouble(), parts[1].toDouble(),
+                                         parts[2].toDouble(), parts[3].toDouble()));
+            d->selection->setRotation(parts[4].toDouble());
+        }
+    }
+}
+
+SelectionEditor::~SelectionEditor() = default;
 
 SelectionEditor *SelectionEditor::instance()
 {
@@ -422,6 +497,16 @@ MouseLocation SelectionEditor::dragLocation() const
 QRectF SelectionEditor::handlesRect() const
 {
     return d->handlesRect;
+}
+
+QVariantList SelectionEditor::handlePoints() const
+{
+    return d->handlePointsList;
+}
+
+QPointF SelectionEditor::rotateHandlePosition() const
+{
+    return d->rotateHandlePos;
 }
 
 bool SelectionEditor::magnifierAllowed() const
@@ -515,6 +600,9 @@ void SelectionEditor::setScreenImages(const QVector<CanvasImage> &screenImages)
     }
 
     Q_EMIT screenImagesChanged();
+
+    // позиции ручек зависят от screensRect — пересчитать после его обновления
+    d->updateHandlePositions();
 }
 
 QVector<CanvasImage> SelectionEditor::screenImages() const
@@ -531,6 +619,7 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
         d->selection->setRect(d->screensRect);
     }
     QRect scaledCropRegion(d->selection->alignedRect(d->devicePixelRatio));
+    const qreal rotationAngle = d->selection->rotation();
     if (Settings::rememberLastRectangularRegion() == Settings::Always) {
         Settings::setCropRegion(scaledCropRegion);
     }
@@ -540,7 +629,11 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
 
     if (KWindowSystem::isPlatformX11()) {
         d->image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
-        if (scaledCropRegion.size() != d->image.size()) {
+        if (!qFuzzyIsNull(rotationAngle)) {
+            Q_EMIT spectacleCore->grabDone(RotatedCrop::cropRect(d->image, d->selection->rectF(),
+                                                                 rotationAngle, qGuiApp->devicePixelRatio()),
+                                           actions);
+        } else if (scaledCropRegion.size() != d->image.size()) {
             Q_EMIT spectacleCore->grabDone(d->image.copy(scaledCropRegion), actions);
         } else {
             Q_EMIT spectacleCore->grabDone(d->image, actions);
@@ -579,6 +672,11 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
                     // keep native screen resolution
                     // we need to set the pixmap dpr to be able to properly align with annotations
                     screenOutput.setDevicePixelRatio(dpr);
+                    if (!qFuzzyIsNull(rotationAngle)) {
+                        screenOutput = RotatedCrop::cropRect(screenOutput,
+                                                             QRectF(0, 0, selectionSize.width(), selectionSize.height()),
+                                                             rotationAngle, dpr);
+                    }
                     Q_EMIT spectacleCore->grabDone(screenOutput, actions);
                     return true;
                 }
@@ -591,6 +689,11 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
             }
         }
 
+        if (!qFuzzyIsNull(rotationAngle)) {
+            output = RotatedCrop::cropRect(output,
+                                           QRectF(0, 0, selectionSize.width(), selectionSize.height()),
+                                           rotationAngle, maxDpr);
+        }
         Q_EMIT spectacleCore->grabDone(output, actions);
     }
 
@@ -627,6 +730,18 @@ bool SelectionEditor::eventFilter(QObject *watched, QEvent *event)
     case QEvent::MouseButtonDblClick:
         mouseDoubleClickEvent(item, static_cast<QMouseEvent *>(event));
         break;
+    case QEvent::Wheel: {
+        // Alt + колесо — поворот рамки; Shift + Alt — точный шаг
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        if ((wheel->modifiers() & Qt::AltModifier) && !d->selection->isEmpty()) {
+            const int direction = wheel->angleDelta().y() > 0 ? 1 : -1;
+            const qreal step = (wheel->modifiers() & Qt::ShiftModifier) ? s_rotateWheelFineStep
+                                                                        : s_rotateWheelStep;
+            d->selection->setRotation(d->selection->rotation() + direction * step);
+            event->accept();
+        }
+        break;
+    }
     default:
         break;
     }
@@ -747,8 +862,36 @@ void SelectionEditor::mousePressEvent(QQuickItem *item, QMouseEvent *event)
         case MouseLocation::BottomLeft:
             d->startPos = d->selection->rectF().topRight();
             break;
+        case MouseLocation::Rotate:
+            d->startPos = d->mousePos;
+            d->rotateStartAngle = d->selection->rotation();
+            d->magnifierAllowed = false;
+            break;
         default:
             break;
+        }
+
+        // якорь и пропорции для resize с поворотом: противоположный угол/центр стороны
+        {
+            const QRectF r = d->selection->rectF();
+            const QPointF c = r.center();
+            const qreal ang = d->selection->rotation();
+            const qreal hw = r.width() / 2;
+            const qreal hh = r.height() / 2;
+            QPointF localAnchor;
+            switch (d->dragLocation) {
+            case MouseLocation::TopLeft:     localAnchor = QPointF{ hw,  hh}; break;
+            case MouseLocation::TopRight:    localAnchor = QPointF{-hw,  hh}; break;
+            case MouseLocation::BottomRight: localAnchor = QPointF{-hw, -hh}; break;
+            case MouseLocation::BottomLeft:  localAnchor = QPointF{ hw, -hh}; break;
+            case MouseLocation::Top:         localAnchor = QPointF{  0,  hh}; break;
+            case MouseLocation::Bottom:      localAnchor = QPointF{  0, -hh}; break;
+            case MouseLocation::Left:        localAnchor = QPointF{ hw,   0}; break;
+            case MouseLocation::Right:       localAnchor = QPointF{-hw,   0}; break;
+            default: break;
+            }
+            d->dragAnchor = RotatedCrop::rotateAround(c + localAnchor, c, ang);
+            d->aspectRatio = r.height() > 0 ? r.width() / r.height() : 1;
         }
 
         if (d->magnifierAllowed != wasMagnifierAllowed) {
@@ -778,12 +921,22 @@ void SelectionEditor::mouseMoveEvent(QQuickItem *item, QMouseEvent *event)
     case MouseLocation::TopRight:
     case MouseLocation::BottomRight:
     case MouseLocation::BottomLeft: {
-        const bool afterX = d->mousePos.x() >= d->startPos.x();
-        const bool afterY = d->mousePos.y() >= d->startPos.y();
-        d->selection->setRect(afterX ? d->startPos.x() : d->mousePos.x(),
-                              afterY ? d->startPos.y() : d->mousePos.y(),
-                              qAbs(d->mousePos.x() - d->startPos.x()) + (afterX ? d->devicePixelRatioI : 0),
-                              qAbs(d->mousePos.y() - d->startPos.y()) + (afterY ? d->devicePixelRatioI : 0));
+        const qreal ang = d->selection->rotation();
+        // локальный вектор от якоря до курсора (при ang=0 совпадает со штатной логикой)
+        QPointF v = RotatedCrop::rotateAround(d->mousePos, d->dragAnchor, -ang) - d->dragAnchor;
+        qreal w = std::max(std::abs(v.x()), d->devicePixelRatioI);
+        qreal h = std::max(std::abs(v.y()), d->devicePixelRatioI);
+        if ((event->modifiers() & Qt::ShiftModifier) && d->aspectRatio > 0) {
+            // фиксация пропорций: главная ось следует за курсором
+            if (w / d->aspectRatio >= h) {
+                h = w / d->aspectRatio;
+            } else {
+                w = h * d->aspectRatio;
+            }
+        }
+        const QPointF mid = RotatedCrop::rotateAround(v / 2, QPointF(0, 0), ang);
+        const QPointF c = d->dragAnchor + mid;
+        d->selection->setRect(c.x() - w / 2, c.y() - h / 2, w, h);
         break;
     }
     case MouseLocation::Outside: {
@@ -795,20 +948,41 @@ void SelectionEditor::mouseMoveEvent(QQuickItem *item, QMouseEvent *event)
     }
     case MouseLocation::Top:
     case MouseLocation::Bottom: {
-        const bool afterY = d->mousePos.y() >= d->startPos.y();
-        d->selection->setRect(d->selection->x(),
-                              afterY ? d->startPos.y() : d->mousePos.y(),
-                              d->selection->width(),
-                              qAbs(d->mousePos.y() - d->startPos.y()) + (afterY ? d->devicePixelRatioI : 0));
+        const qreal ang = d->selection->rotation();
+        QPointF dir; // от центра к этой стороне (локально)
+        switch (d->dragLocation) {
+        case MouseLocation::Top:    dir = QPointF{0, -1}; break;
+        default:                    dir = QPointF{0,  1}; break;
+        }
+        const QPointF u = RotatedCrop::rotateAround(dir, QPointF(0, 0), ang);
+        const QPointF rel = d->mousePos - d->dragAnchor;
+        const qreal t = std::max(rel.x() * u.x() + rel.y() * u.y(), d->devicePixelRatioI);
+        const QRectF r = d->selection->rectF();
+        // противоположная сторона остаётся на месте: центр = якорь + u * t/2
+        const QPointF c = d->dragAnchor + u * (t / 2);
+        d->selection->setRect(c.x() - r.width() / 2, c.y() - t / 2, r.width(), t);
         break;
     }
     case MouseLocation::Right:
     case MouseLocation::Left: {
-        const bool afterX = d->mousePos.x() >= d->startPos.x();
-        d->selection->setRect(afterX ? d->startPos.x() : d->mousePos.x(),
-                              d->selection->y(),
-                              qAbs(d->mousePos.x() - d->startPos.x()) + (afterX ? d->devicePixelRatioI : 0),
-                              d->selection->height());
+        const qreal ang = d->selection->rotation();
+        QPointF dir;
+        switch (d->dragLocation) {
+        case MouseLocation::Left:   dir = QPointF{-1, 0}; break;
+        default:                    dir = QPointF{ 1, 0}; break;
+        }
+        const QPointF u = RotatedCrop::rotateAround(dir, QPointF(0, 0), ang);
+        const QPointF rel = d->mousePos - d->dragAnchor;
+        const qreal t = std::max(rel.x() * u.x() + rel.y() * u.y(), d->devicePixelRatioI);
+        const QRectF r = d->selection->rectF();
+        const QPointF c = d->dragAnchor + u * (t / 2);
+        d->selection->setRect(c.x() - t / 2, c.y() - r.height() / 2, t, r.height());
+        break;
+    }
+    case MouseLocation::Rotate: {
+        const QPointF c = d->selection->rectF().center();
+        d->selection->setRotation(RotatedCrop::draggedRotation(d->rotateStartAngle, c,
+                                                               d->startPos, d->mousePos));
         break;
     }
     case MouseLocation::Inside: {
@@ -823,10 +997,22 @@ void SelectionEditor::mouseMoveEvent(QQuickItem *item, QMouseEvent *event)
         const QRectF newRect(newTopLeft, d->selection->sizeF() * d->devicePixelRatio);
 
         const QRectF translatedScreensRect = d->screensRect.translated(-d->screensRect.topLeft());
-        if (!translatedScreensRect.contains(newRect)) {
-            // Keep the item inside the scene screen region bounding rect.
-            newTopLeft.setX(qMin(translatedScreensRect.right() - newRect.width(), qMax(newTopLeft.x(), translatedScreensRect.left())));
-            newTopLeft.setY(qMin(translatedScreensRect.bottom() - newRect.height(), qMax(newTopLeft.y(), translatedScreensRect.top())));
+        // ограничиваем охватывающим прямоугольником повёрнутой рамки
+        // (при ang=0 boundingBox == newRect — поведение штатное)
+        const QRectF box = RotatedCrop::boundingBox(newRect, d->selection->rotation());
+        if (!translatedScreensRect.contains(box)) {
+            QPointF shift;
+            if (box.left() < translatedScreensRect.left()) {
+                shift.setX(translatedScreensRect.left() - box.left());
+            } else if (box.right() > translatedScreensRect.right()) {
+                shift.setX(translatedScreensRect.right() - box.right());
+            }
+            if (box.top() < translatedScreensRect.top()) {
+                shift.setY(translatedScreensRect.top() - box.top());
+            } else if (box.bottom() > translatedScreensRect.bottom()) {
+                shift.setY(translatedScreensRect.bottom() - box.bottom());
+            }
+            newTopLeft += shift;
         }
 
         d->selection->moveTo(newTopLeft * d->devicePixelRatioI);
@@ -873,8 +1059,13 @@ void SelectionEditor::mouseReleaseEvent(QQuickItem *item, QMouseEvent *event)
 void SelectionEditor::mouseDoubleClickEvent(QQuickItem *item, QMouseEvent *event)
 {
     Q_UNUSED(item)
-    if (event->button() == Qt::LeftButton && d->selection->contains(d->mousePos)) {
-        acceptSelection();
+    if (event->button() == Qt::LeftButton) {
+        if (d->selection->contains(d->mousePos)) {
+            acceptSelection();
+        } else if (d->mouseLocation(d->mousePos) == MouseLocation::Rotate) {
+            // двойной клик по маркеру вращения — сброс угла до 0°
+            d->selection->setRotation(0);
+        }
     }
     event->accept();
 }

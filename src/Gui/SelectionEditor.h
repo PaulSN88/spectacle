@@ -37,6 +37,10 @@ class SelectionEditor : public QObject
     Q_PROPERTY(QRect screensRect READ screensRect NOTIFY screensRectChanged FINAL)
     Q_PROPERTY(MouseLocation dragLocation READ dragLocation NOTIFY dragLocationChanged FINAL)
     Q_PROPERTY(QRectF handlesRect READ handlesRect NOTIFY handlesRectChanged FINAL)
+    // Позиции 8 ручек изменения размера (экранные координаты; при повороте — повёрнуты).
+    Q_PROPERTY(QVariantList handlePoints READ handlePoints NOTIFY handlePointsChanged FINAL)
+    // Позиция маркера вращения (над середином верхней стороны повёрнутой рамки).
+    Q_PROPERTY(QPointF rotateHandlePosition READ rotateHandlePosition NOTIFY rotateHandlePositionChanged FINAL)
     Q_PROPERTY(bool magnifierAllowed READ magnifierAllowed NOTIFY magnifierAllowedChanged FINAL)
     Q_PROPERTY(QPointF mousePosition READ mousePosition NOTIFY mousePositionChanged)
 
@@ -57,10 +61,12 @@ public:
         TopRightOrBottomLeft = TopRight & BottomLeft, // 1000
         TopOrBottom = Top & Bottom, // 10000
         RightOrLeft = Right & Left, // 100000
+        Rotate =      0b1000000,    // маркер вращения
     };
     Q_ENUM(MouseLocation)
 
     explicit SelectionEditor(QObject *parent = nullptr);
+    ~SelectionEditor() override;
 
     static SelectionEditor *instance();
 
@@ -75,6 +81,9 @@ public:
     MouseLocation dragLocation() const;
 
     QRectF handlesRect() const;
+
+    QVariantList handlePoints() const;
+    QPointF rotateHandlePosition() const;
 
     bool magnifierAllowed() const;
     QPointF mousePosition() const;
@@ -97,12 +106,16 @@ public:
     QVector<CanvasImage> screenImages() const;
 
     Q_SLOT bool acceptSelection(ExportManager::Actions actions = {});
+    // Отладочная предустановка выделения из SPECTACLE_DEBUG_SELECTION=x,y,w,h,angle
+    void applyDebugSelection();
 
 Q_SIGNALS:
     void devicePixelRatioChanged();
     void screensRectChanged();
     void dragLocationChanged();
     void handlesRectChanged();
+    void handlePointsChanged();
+    void rotateHandlePositionChanged();
     void screenImagesChanged();
     void magnifierAllowedChanged();
     void mousePositionChanged();
