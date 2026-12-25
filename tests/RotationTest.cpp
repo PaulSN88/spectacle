@@ -205,8 +205,9 @@ void RotationTest::testOutsideSourceTransparent()
     QImage src = makeSource(rect, 30.0);
     const QImage out = RotatedCrop::cropRect(src, rect, 30.0, 1.0);
     QCOMPARE(out.size(), QSize(600, 400));
-    QVERIFY2(out.pixelColor(out.width() - 3, out.height() - 3).alpha() == 0,
-             qPrintable(QStringLiteral("BR-угол должен быть прозрачным")));
+    QVERIFY2(out.pixelColor(out.width() - 3, out.height() - 3) == QColor(Qt::white),
+             qPrintable(QStringLiteral("BR-угол должен быть белым, получен %1")
+                        .arg(out.pixelColor(out.width() - 3, out.height() - 3).name())));
     QVERIFY(out.pixelColor(out.width() / 2, out.height() / 2).alpha() > 0);
 }
 

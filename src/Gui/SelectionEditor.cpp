@@ -631,7 +631,8 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
     const auto finish = [&](QImage result) {
         QPoint trim;
         if (!qFuzzyIsNull(rotationAngle)) {
-            result = RotatedCrop::trimBackground(RotatedCrop::straightenContent(result), &trim);
+            result = RotatedCrop::flattenWhite(
+                RotatedCrop::trimBackground(RotatedCrop::straightenContent(result), &trim));
         }
         spectacleCore->annotationDocument()->cropCanvas(alignedLogical.translated(trim), rotationAngle);
         Q_EMIT spectacleCore->grabDone(result, actions);

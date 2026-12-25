@@ -117,9 +117,9 @@ inline QImage cropRect(const QImage &source, const QRectF &rect, qreal angleDeg,
     const int outH = std::lround(rect.height() * dpr);
     QImage out(outW, outH, QImage::Format_ARGB32_Premultiplied);
     out.setDevicePixelRatio(dpr);
-    // areas not covered by the source (rotated frame sticking out beyond the
-    // screen) stay transparent instead of black — nicer when pasted into docs
-    out.fill(Qt::transparent);
+    // зоны вне источника (повёрнутая рамка за краем экрана) — белые, как бумага:
+    // прозрачные вьюверы рисуют чёрным
+    out.fill(Qt::white);
 
     // worldTransform T: пиксель результата d -> пиксель исходника u:
     //   u = C + R(angle) * (d - D/2) / k,
@@ -321,6 +321,32 @@ inline QImage straightenContent(const QImage &img)
     p.translate(c);
     p.rotate(bestDeg);
     p.translate(-c);
+    p.drawImage(0, 0, img);
+    p.end();
+    return out;
+}
+
+// Прозрачные пиксели (после выравнивания) — на белый: часть вьюверов
+// рисуют альфу чёрным и «клинья» возвращаются в результат.
+inline QImage flattenWhite(const QImage &img)
+{
+    bool hasAlpha = false;
+    for (int y = 0; y < img.height() && !hasAlpha; y += 3) {
+        for (int x = 0; x < img.width(); x += 3) {
+            if (qAlpha(img.pixel(x, y)) < 255) {
+                hasAlpha = true;
+                break;
+            }
+        }
+    }
+    if (!hasAlpha) {
+        return img;
+    }
+    QImage out(img.size(), QImage::Format_ARGB32_Premultiplied);
+    out.setDevicePixelRatio(img.devicePixelRatio());
+    out.fill(Qt::white);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     p.drawImage(0, 0, img);
     p.end();
     return out;
