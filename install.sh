@@ -13,7 +13,9 @@ cmake --install build
 APPDIR="$HOME/.local/share/applications"
 SRC="$APPDIR/org.kde.spectacle.desktop"
 DST="$APPDIR/org.kde.spectacle-plus.desktop"
-if [ -f "$SRC" ]; then
+# отдельный пункт меню «Spectacle Plus» нужен, только пока рядом стоит системный
+# Spectacle; если его удалили — остаётся одна запись «Spectacle» (наша копия)
+if [ -f /usr/share/applications/org.kde.spectacle.desktop ] && [ -f "$SRC" ]; then
     sed 's/^Name=Spectacle$/Name=Spectacle Plus/' "$SRC" > "$DST"
 fi
 

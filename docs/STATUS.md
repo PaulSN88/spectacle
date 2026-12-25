@@ -157,6 +157,19 @@
 - **Горячая клавиша**: Print Screen оставлена системной версии; своя назначается
   вручную (Параметры → Сочетания клавиш → команда `~/.local/bin/spectacle`) — описано в README.
 
+## Системный пакет удалён (2026-12-25)
+
+- `apt remove kde-spectacle` — /usr/bin/spectacle и его desktop-файл исчезли;
+  settings (~/.config/spectaclerc) сохранены и продолжают использоваться нашей копией.
+- Дубль меню убран: остался один пункт `org.kde.spectacle.desktop` (~/.local,
+  Name=Spectacle) → новая версия. Привычные клавиши (Print, Meta+Print,
+  Shift+Print из kglobalshortcutsrc [org.kde.spectacle.desktop]) продолжают
+  работать и открывают нашу копию.
+- install.sh: пункт «Spectacle Plus» создаётся только если системный пакет
+  ещё установлен; иначе одна запись «Spectacle».
+- README обновлён. Дымовой тест: запуск, D-Bus FullScreen, копирование — ok,
+  0 ошибок в логе.
+
 ## Открытые вопросы
 
 - ~~Параллельная установка~~ — решено на этапе 5: отдельный пункт меню
