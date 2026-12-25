@@ -625,28 +625,43 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
     }
 
     auto spectacleCore = SpectacleCore::instance();
-    // завершающий путь: автообрезка фона (только при повороте) + канвас аннотаций
-    // со сдвигом векторов на оставшийся после обрезки offset
+    // Финальный путь. При повороте результат строится НЕ из прямоугольника рамки,
+    // а из его охватывающего прямоугольника (bbox повёрнутой рамки): в «клиньях»
+    // вокруг выровненного листа оказывается реальный окружающий кадр, а не заливка.
+    // delta = доворот, найденный по контенту (straightenContent), чтобы лист лёг
+    // горизонтально; угол обзора = angle + delta.
     const QRectF alignedLogical = d->selection->alignedRect(1);
-    const auto finish = [&](QImage result) {
-        QPoint trim;
-        if (!qFuzzyIsNull(rotationAngle)) {
-            result = RotatedCrop::flattenWhite(
-                RotatedCrop::trimBackground(RotatedCrop::straightenContent(result), &trim));
-        }
-        spectacleCore->annotationDocument()->cropCanvas(alignedLogical.translated(trim), rotationAngle);
+    const auto finishPlain = [&](QImage result) {
+        spectacleCore->annotationDocument()->cropCanvas(alignedLogical, rotationAngle);
+        Q_EMIT spectacleCore->grabDone(result, actions);
+    };
+    // rectSrc — в пикселях source (на одном экране они локальные!), rectCanvas —
+    // в глобальных координатах экранов (для векторов аннотаций)
+    const auto finishExpanded = [&](const QImage &source, const QRectF &rectSrc,
+                                    const QRectF &rectCanvas, qreal dpr) {
+        const QImage probe = RotatedCrop::cropRect(source, rectSrc, rotationAngle, dpr);
+        qreal delta = 0;
+        RotatedCrop::straightenContent(probe, &delta);
+        const QSizeF bbox = RotatedCrop::boundingBox(rectSrc, rotationAngle).size();
+        const QRectF expandedSrc(rectSrc.center() - QPointF(bbox.width() / 2.0, bbox.height() / 2.0),
+                                 bbox);
+        QImage result = RotatedCrop::cropRect(source, expandedSrc, rotationAngle + delta, dpr);
+        result = RotatedCrop::flattenWhite(result); // вне экрана — белое
+        const QRectF expandedCanvas(rectCanvas.center() - QPointF(bbox.width() / 2.0, bbox.height() / 2.0),
+                                    bbox);
+        spectacleCore->annotationDocument()->cropCanvas(expandedCanvas, rotationAngle + delta);
         Q_EMIT spectacleCore->grabDone(result, actions);
     };
 
     if (KWindowSystem::isPlatformX11()) {
         d->image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
         if (!qFuzzyIsNull(rotationAngle)) {
-            finish(RotatedCrop::cropRect(d->image, d->selection->rectF(),
-                                         rotationAngle, qGuiApp->devicePixelRatio()));
+            finishExpanded(d->image, d->selection->rectF(), d->selection->rectF(),
+                           qGuiApp->devicePixelRatio());
         } else if (scaledCropRegion.size() != d->image.size()) {
-            finish(d->image.copy(scaledCropRegion));
+            finishPlain(d->image.copy(scaledCropRegion));
         } else {
-            finish(d->image);
+            finishPlain(d->image);
         }
     } else { // Wayland case
         // QGuiApplication::devicePixelRatio() is calculated by getting the highest screen DPI
@@ -654,57 +669,82 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
 
         QRect selectionRect = d->selection->alignedRect();
         QSize selectionSize = selectionRect.size();
-        QImage output(selectionSize * maxDpr, QImage::Format_ARGB32);
-        output.fill(Qt::black);
-        QPainter painter(&output);
-        // Don't enable SmoothPixmapTransform, we want crisp graphics
 
+        // Один экран: источник — собственный образ экрана (в нём есть пиксели
+        // и за пределами выделения — они и станут «клиньями»).
         for (auto it = d->screenImages.constBegin(); it != d->screenImages.constEnd(); ++it) {
             const QRect &screenRect = it->rect.toRect();
-
-            if (selectionRect.intersects(screenRect)) {
-                const QPoint pos = screenRect.topLeft();
-                const qreal dpr = it->image.devicePixelRatio();
-
-                QRect intersected = screenRect.intersected(selectionRect);
-
-                // converts to screen size & position
-                QRect pixelOnScreenIntersected;
-                pixelOnScreenIntersected.moveTopLeft((intersected.topLeft() - pos) * dpr);
-                pixelOnScreenIntersected.setWidth(intersected.width() * dpr);
-                pixelOnScreenIntersected.setHeight(intersected.height() * dpr);
-
-                QImage screenOutput = it->image.copy(pixelOnScreenIntersected);
-
-                // FIXME: this doesn't seem correct
-                if (intersected.size() == selectionSize) {
-                    // short path when single screen
-                    // keep native screen resolution
-                    // we need to set the pixmap dpr to be able to properly align with annotations
-                    screenOutput.setDevicePixelRatio(dpr);
-                    if (!qFuzzyIsNull(rotationAngle)) {
-                        screenOutput = RotatedCrop::cropRect(screenOutput,
-                                                             QRectF(0, 0, selectionSize.width(), selectionSize.height()),
-                                                             rotationAngle, dpr);
-                    }
-                    finish(screenOutput);
-                    return true;
-                }
-
-                // upscale the image according to max screen dpr, to keep the image not distorted
-                output.setDevicePixelRatio(maxDpr);
-                intersected.moveTopLeft((intersected.topLeft() - selectionRect.topLeft()) * maxDpr);
-                intersected.setSize(intersected.size() * maxDpr);
-                painter.drawImage(intersected, screenOutput);
+            if (!selectionRect.intersects(screenRect)) {
+                continue;
             }
+            if (screenRect.intersected(selectionRect).size() != selectionSize) {
+                continue;
+            }
+            if (!qFuzzyIsNull(rotationAngle)) {
+                finishExpanded(it->image,
+                               QRectF(selectionRect.translated(-screenRect.topLeft())),
+                               QRectF(selectionRect),
+                               it->image.devicePixelRatio());
+            } else {
+                const qreal dprv = it->image.devicePixelRatio();
+                const QPointF off(selectionRect.topLeft() - screenRect.topLeft());
+                QRect pixelOnScreenIntersected(qRound(off.x() * dprv), qRound(off.y() * dprv),
+                                               qRound(selectionSize.width() * dprv),
+                                               qRound(selectionSize.height() * dprv));
+                QImage screenOutput = it->image.copy(pixelOnScreenIntersected);
+                screenOutput.setDevicePixelRatio(it->image.devicePixelRatio());
+                finishPlain(screenOutput);
+            }
+            return true;
         }
 
-        if (!qFuzzyIsNull(rotationAngle)) {
-            output = RotatedCrop::cropRect(output,
-                                           QRectF(0, 0, selectionSize.width(), selectionSize.height()),
-                                           rotationAngle, maxDpr);
+        // Несколько экранов: сначала композит по выделению — поиск delta, затем
+        // композит по развёрнутому окну и финальный поворотный кроп из него.
+        const auto compositeOver = [&](const QRectF &region, qreal fillDpr) {
+            QImage out(qRound(region.width() * fillDpr), qRound(region.height() * fillDpr),
+                       QImage::Format_ARGB32);
+            out.fill(Qt::white);
+            out.setDevicePixelRatio(fillDpr);
+            QPainter painter(&out);
+            for (auto it = d->screenImages.constBegin(); it != d->screenImages.constEnd(); ++it) {
+                const QRect &screenRect = it->rect.toRect();
+                if (!region.intersects(QRectF(screenRect))) {
+                    continue;
+                }
+                const qreal dpr = it->image.devicePixelRatio();
+                QRect part = screenRect.intersected(region.toRect());
+                const QPointF spt(part.topLeft() - screenRect.topLeft());
+                QRect srcPart(qRound(spt.x() * dpr), qRound(spt.y() * dpr),
+                              qRound(part.width() * dpr), qRound(part.height() * dpr));
+                const QPointF dpt(part.topLeft() - region.topLeft());
+                QRect dstPart(qRound(dpt.x() * fillDpr), qRound(dpt.y() * fillDpr),
+                              qRound(part.width() * fillDpr), qRound(part.height() * fillDpr));
+                painter.drawImage(dstPart, it->image.copy(srcPart));
+            }
+            return out;
+        };
+
+        const QImage probe = compositeOver(QRectF(selectionRect), maxDpr);
+        qreal delta = 0;
+        RotatedCrop::straightenContent(probe, &delta);
+        const QSizeF bbox = RotatedCrop::boundingBox(QRectF(selectionRect), rotationAngle).size();
+        const QPointF center = selectionRect.center();
+        const QPointF tl = center - QPointF(bbox.width() / 2.0, bbox.height() / 2.0);
+        const QRectF expanded(tl, bbox);
+        if (!qFuzzyIsNull(rotationAngle) || !qFuzzyIsNull(delta)) {
+            // холст = bbox повёрнутого expanded-окна: поворотный кроп возьмёт
+            // из него все пиксели, клинья останутся реальным кадром
+            const QRectF big = RotatedCrop::boundingBox(expanded, rotationAngle + delta);
+            const QImage composite = compositeOver(big, maxDpr);
+            QImage result = RotatedCrop::cropRect(composite,
+                                                  QRectF(expanded.topLeft() - big.topLeft(), bbox),
+                                                  rotationAngle + delta, maxDpr);
+            result = RotatedCrop::flattenWhite(result);
+            spectacleCore->annotationDocument()->cropCanvas(expanded, rotationAngle + delta);
+            Q_EMIT spectacleCore->grabDone(result, actions);
+        } else {
+            finishPlain(probe);
         }
-        finish(output);
     }
 
     return true;

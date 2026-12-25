@@ -230,7 +230,7 @@ inline QImage trimBackground(const QImage &img, QPoint *offsetOut)
 // относительно горизонта (рамку подогнать не успели), ищем угол, при котором
 // bbox контента заполнен плотнее всего, и доворачиваем кроп на него вокруг
 // центра. Возвращает изображение того же размера с прозрачными углами.
-inline QImage straightenContent(const QImage &img)
+inline QImage straightenContent(const QImage &img, qreal *outDeg = nullptr)
 {
     const int w = img.width();
     const int h = img.height();
@@ -312,6 +312,9 @@ inline QImage straightenContent(const QImage &img)
     }
     if (qFuzzyIsNull(bestDeg) || std::abs(bestDeg) < 0.4) {
         return img;
+    }
+    if (outDeg) {
+        *outDeg = bestDeg;
     }
     QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
     out.setDevicePixelRatio(img.devicePixelRatio());
