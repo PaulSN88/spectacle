@@ -24,6 +24,7 @@ private Q_SLOTS:
     void testGeometryHelpers();
     void testSelectionRotation();
     void testTrimBackground();
+    void testStraightenContent();
 
 private:
     // Синтетический «документ»: сетка + псевдотекст + цветные маркеры по углам rect.
@@ -303,6 +304,27 @@ void RotationTest::testTrimBackground()
     const QImage out2 = RotatedCrop::trimBackground(plain, &off2);
     QCOMPARE(out2.size(), plain.size());
     QVERIFY(off2.isNull());
+}
+
+void RotationTest::testStraightenContent()
+{
+    // повёрнутый светлый лист на тёмном фоне: straighten + trim = ровный лист
+    QImage img(200, 140, QImage::Format_ARGB32);
+    img.fill(qRgb(30, 28, 26));
+    QPainter p(&img);
+    p.translate(100, 70);
+    p.rotate(10);
+    p.fillRect(QRect(-60, -30, 120, 60), Qt::white);
+    p.end();
+    QPoint off;
+    const QImage trimmed = RotatedCrop::trimBackground(RotatedCrop::straightenContent(img), &off);
+    QVERIFY2(qAbs(trimmed.width() - 120) <= 5 && qAbs(trimmed.height() - 60) <= 5,
+             qPrintable(QStringLiteral("после выравнивания %1x%2").arg(trimmed.width()).arg(trimmed.height())));
+    // без наклона straighten не трогает
+    QImage flat(120, 60, QImage::Format_ARGB32);
+    flat.fill(Qt::white);
+    const QImage same = RotatedCrop::straightenContent(flat);
+    QCOMPARE(same.size(), flat.size());
 }
 
 QTEST_MAIN(RotationTest)

@@ -148,7 +148,7 @@ inline QImage cropRect(const QImage &source, const QRectF &rect, qreal angleDeg,
 
 // Автообрезка однотонного фона (тень/стол за документом), попавшего в рамку
 // вместе с повёрнутым кропом. Фон = среднее по четырём углам; контент — пиксели,
-// контрастные фону. Если контраста нет или кроп уже «плотный» — без изменений.
+// контрастные фону. Если контраста нет — кроп возвращается как есть.
 // offsetOut = левый-верхний угол остатка (для сдвига векторов аннотаций).
 inline QImage trimBackground(const QImage &img, QPoint *offsetOut)
 {
@@ -200,14 +200,110 @@ inline QImage trimBackground(const QImage &img, QPoint *offsetOut)
     if (maxX < 0) {
         return img; // весь кроп — фон
     }
-    // кроп уже «плотный» (контент занимает почти всё) — не обрезаем
-    if (maxX - minX > w * 0.9 && maxY - minY > h * 0.9) {
-        return img;
-    }
     const QRect bbox(minX, minY, maxX - minX + 1, maxY - minY + 1);
     QImage out = img.copy(bbox);
     out.setDevicePixelRatio(img.devicePixelRatio());
     *offsetOut = bbox.topLeft();
+    return out;
+}
+
+// Выравнивание наклона контента: если лист/документ внутри кропа повёрнут
+// относительно горизонта (рамку подогнать не успели), ищем угол, при котором
+// bbox контента заполнен плотнее всего, и доворачиваем кроп на него вокруг
+// центра. Возвращает изображение того же размера с прозрачными углами.
+inline QImage straightenContent(const QImage &img)
+{
+    const int w = img.width();
+    const int h = img.height();
+    if (w < 40 || h < 40) {
+        return img;
+    }
+    auto patchAvg = [&img, w, h](int x, int y, QRgb &avg) {
+        int r = 0, g = 0, b = 0, n = 0;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                const QRgb c = img.pixel(qBound(0, x + dx, w - 1), qBound(0, y + dy, h - 1));
+                if (qAlpha(c) < 128) {
+                    continue;
+                }
+                r += qRed(c); g += qGreen(c); b += qBlue(c); ++n;
+            }
+        }
+        avg = n ? qRgba(r / n, g / n, b / n, 255) : qRgba(255, 255, 255, 255);
+    };
+    QRgb tl, tr, bl, br;
+    patchAvg(0, 0, tl);
+    patchAvg(w - 1, 0, tr);
+    patchAvg(0, h - 1, bl);
+    patchAvg(w - 1, h - 1, br);
+    const QRgb bg = qRgba((qRed(tl) + qRed(tr) + qRed(bl) + qRed(br)) / 4,
+                          (qGreen(tl) + qGreen(tr) + qGreen(bl) + qGreen(br)) / 4,
+                          (qBlue(tl) + qBlue(tr) + qBlue(bl) + qBlue(br)) / 4, 255);
+    const int threshold = 72;
+    // сетка контента с шагом 2 (в координатах пикселей)
+    QVector<QPointF> pts;
+    for (int y = 0; y < h; y += 2) {
+        for (int x = 0; x < w; x += 2) {
+            const QRgb c = img.pixel(x, y);
+            if (qAlpha(c) < 128) {
+                continue;
+            }
+            if (qAbs(qRed(c) - qRed(bg)) + qAbs(qGreen(c) - qGreen(bg))
+                + qAbs(qBlue(c) - qBlue(bg)) <= threshold) {
+                continue;
+            }
+            pts.append(QPointF(x, y));
+        }
+    }
+    if (pts.size() < 50) {
+        return img;
+    }
+    const QPointF c(w / 2.0, h / 2.0);
+    // fill(δ) = плотность bbox контента после поворота на δ; максимум = наклон листа
+    const auto fillAt = [&pts, c](qreal deg) {
+        const qreal a = qDegreesToRadians(deg);
+        const qreal ca = std::cos(a), sa = std::sin(a);
+        qreal minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+        for (const QPointF &p : pts) {
+            const QPointF d = p - c;
+            const QPointF q(d.x() * ca - d.y() * sa + c.x(), d.x() * sa + d.y() * ca + c.y());
+            if (q.x() < minX) minX = q.x();
+            if (q.x() > maxX) maxX = q.x();
+            if (q.y() < minY) minY = q.y();
+            if (q.y() > maxY) maxY = q.y();
+        }
+        const qreal area = std::max(1.0, (maxX - minX) * (maxY - minY));
+        return pts.size() / area;
+    };
+    qreal bestDeg = 0;
+    qreal bestFill = fillAt(0);
+    for (qreal deg = -30; deg <= 30; deg += 1) {
+        const qreal f = fillAt(deg);
+        if (f > bestFill) {
+            bestFill = f;
+            bestDeg = deg;
+        }
+    }
+    for (qreal deg = bestDeg - 1; deg <= bestDeg + 1; deg += 0.25) {
+        const qreal f = fillAt(deg);
+        if (f > bestFill) {
+            bestFill = f;
+            bestDeg = deg;
+        }
+    }
+    if (qFuzzyIsNull(bestDeg) || std::abs(bestDeg) < 0.4) {
+        return img;
+    }
+    QImage out(w, h, QImage::Format_ARGB32_Premultiplied);
+    out.setDevicePixelRatio(img.devicePixelRatio());
+    out.fill(Qt::transparent);
+    QPainter p(&out);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.translate(c);
+    p.rotate(bestDeg);
+    p.translate(-c);
+    p.drawImage(0, 0, img);
+    p.end();
     return out;
 }
 
