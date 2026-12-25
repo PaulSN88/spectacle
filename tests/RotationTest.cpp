@@ -20,6 +20,7 @@ private Q_SLOTS:
     void testAngleNormalization();
     void testDevicePixelRatio2();
     void testEmptyRect();
+    void testOutsideSourceTransparent();
     void testGeometryHelpers();
     void testSelectionRotation();
 
@@ -193,6 +194,18 @@ void RotationTest::testEmptyRect()
     QVERIFY(RotatedCrop::cropRect(src, QRectF(), 10, 1).isNull());
     QVERIFY(RotatedCrop::cropRect(src, QRectF(0, 0, -5, 10), 10, 1).isNull());
     QVERIFY(RotatedCrop::cropRect(QImage(), QRectF(0, 0, 10, 10), 10, 1).isNull());
+}
+
+void RotationTest::testOutsideSourceTransparent()
+{
+    // рамка, выходящая за край источника: uncovered-углы прозрачные, центр — нет
+    const QRectF rect(1250, 900, 600, 400); // правый нижний угол за пределами 1600x1200
+    QImage src = makeSource(rect, 30.0);
+    const QImage out = RotatedCrop::cropRect(src, rect, 30.0, 1.0);
+    QCOMPARE(out.size(), QSize(600, 400));
+    QVERIFY2(out.pixelColor(out.width() - 3, out.height() - 3).alpha() == 0,
+             qPrintable(QStringLiteral("BR-угол должен быть прозрачным")));
+    QVERIFY(out.pixelColor(out.width() / 2, out.height() / 2).alpha() > 0);
 }
 
 void RotationTest::testGeometryHelpers()

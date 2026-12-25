@@ -117,7 +117,9 @@ inline QImage cropRect(const QImage &source, const QRectF &rect, qreal angleDeg,
     const int outH = std::lround(rect.height() * dpr);
     QImage out(outW, outH, QImage::Format_ARGB32_Premultiplied);
     out.setDevicePixelRatio(dpr);
-    out.fill(Qt::black);
+    // areas not covered by the source (rotated frame sticking out beyond the
+    // screen) stay transparent instead of black — nicer when pasted into docs
+    out.fill(Qt::transparent);
 
     // worldTransform T: пиксель результата d -> пиксель исходника u:
     //   u = C + R(angle) * (d - D/2) / k,
