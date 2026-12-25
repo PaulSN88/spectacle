@@ -185,9 +185,11 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 imgs.append(CanvasImage(img, QRectF(geo.topLeft(), geo.size())));
             }
             onScreensScreenshotTaken(imgs);
-            // Отладка: авто-принятие выделения через 2с (обход фокуса в автотестах)
+            // Отладка: авто-принятие выделения (обход фокуса в автотестах);
+            // задержка настраивается, чтобы дать время синтетической мыши
             if (qEnvironmentVariableIsSet("SPECTACLE_DEBUG_ACCEPT")) {
-                QTimer::singleShot(2000, this, [this]() {
+                const int delay = qEnvironmentVariableIntValue("SPECTACLE_DEBUG_ACCEPT_MS");
+                QTimer::singleShot(delay > 0 ? delay : 2000, this, [this]() {
                     SelectionEditor::instance()->acceptSelection();
                 });
             }

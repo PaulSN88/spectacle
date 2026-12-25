@@ -359,7 +359,7 @@ void SelectionEditorPrivate::setMouseCursor(QQuickItem *item, const QPointF &pos
 
 SelectionEditor::MouseLocation SelectionEditorPrivate::mouseLocation(const QPointF &pos) const
 {
-    if (isPointInsideCircle(rotateHandlePos, handleRadius * 2.5, pos)) {
+    if (isPointInsideCircle(rotateHandlePos, handleRadius * 3.5, pos)) {
         return MouseLocation::Rotate;
     }
     if (isPointInsideCircle(handlePositions[0], handleRadius * s_increaseDragAreaFactor, pos)) {
