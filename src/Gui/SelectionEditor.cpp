@@ -645,9 +645,12 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
         const QImage probe = RotatedCrop::cropRect(source, rectSrc, rotationAngle, dpr);
         qreal delta = 0;
         RotatedCrop::straightenContent(probe, &delta);
-        QImage result = RotatedCrop::cropRect(source, rectSrc, rotationAngle + delta, dpr);
+        // delta = −(остаточный наклон в probe); cropRect потребляет знак обратно:
+        // итоговый обзор = angle − delta (иначе остаток удваивается)
+        const qreal viewAngle = rotationAngle - delta;
+        QImage result = RotatedCrop::cropRect(source, rectSrc, viewAngle, dpr);
         result = RotatedCrop::flattenWhite(result); // вне экрана — белое
-        spectacleCore->annotationDocument()->cropCanvas(rectCanvas, rotationAngle + delta);
+        spectacleCore->annotationDocument()->cropCanvas(rectCanvas, viewAngle);
         Q_EMIT spectacleCore->grabDone(result, actions);
     };
 
@@ -725,18 +728,17 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
         const QImage probe = compositeOver(QRectF(selectionRect), maxDpr);
         qreal delta = 0;
         RotatedCrop::straightenContent(probe, &delta);
-        if (!qFuzzyIsNull(rotationAngle) || !qFuzzyIsNull(delta)) {
+        const qreal viewAngle = rotationAngle - delta;
+        if (!qFuzzyIsNull(viewAngle)) {
             // холст = bbox повёрнутой рамки (зона сэмплирования целиком внутри),
-            // итог = сама рамка размера выделения, povёрнутая на angle+delta
-            const QRectF big = RotatedCrop::boundingBox(QRectF(selectionRect), rotationAngle + delta);
+            // итог = сама рамка размера выделения, повёрнутая на viewAngle
+            const QRectF big = RotatedCrop::boundingBox(QRectF(selectionRect), viewAngle);
             const QImage composite = compositeOver(big, maxDpr);
             const QRectF selLocal(QRectF(selectionRect).topLeft() - big.topLeft(),
                                   QSizeF(selectionSize));
-            QImage result = RotatedCrop::cropRect(composite, selLocal,
-                                                  rotationAngle + delta, maxDpr);
+            QImage result = RotatedCrop::cropRect(composite, selLocal, viewAngle, maxDpr);
             result = RotatedCrop::flattenWhite(result);
-            spectacleCore->annotationDocument()->cropCanvas(QRectF(selectionRect),
-                                                            rotationAngle + delta);
+            spectacleCore->annotationDocument()->cropCanvas(QRectF(selectionRect), viewAngle);
             Q_EMIT spectacleCore->grabDone(result, actions);
         } else {
             finishPlain(probe);
