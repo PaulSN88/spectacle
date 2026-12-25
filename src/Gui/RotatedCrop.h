@@ -171,11 +171,30 @@ inline QImage trimBackground(const QImage &img, QPoint *offsetOut)
         }
         avg = n ? qRgba(r / n, g / n, b / n, 255) : qRgba(255, 255, 255, 255);
     };
+    // фон: от каждого угла внутрь по диагонали до первого непрозрачного
+    // пикселя (после выравнивания углы холста прозрачные — наивный угол врёт)
+    auto cornerBg = [&img, w, h, &patchAvg](int sx, int sy, QRgb &avg) {
+        const int dx = sx == 0 ? 1 : -1;
+        const int dy = sy == 0 ? 1 : -1;
+        for (int step = 0; step < qMax(w, h) / 2; ++step) {
+            const int x = sx + dx * step;
+            const int y = sy + dy * step;
+            if (x < 0 || x >= w || y < 0 || y >= h) {
+                break;
+            }
+            if (qAlpha(img.pixel(x, y)) < 128) {
+                continue;
+            }
+            patchAvg(x, y, avg);
+            return;
+        }
+        avg = qRgba(255, 255, 255, 255);
+    };
     QRgb tl, tr, bl, br;
-    patchAvg(0, 0, tl);
-    patchAvg(w - 1, 0, tr);
-    patchAvg(0, h - 1, bl);
-    patchAvg(w - 1, h - 1, br);
+    cornerBg(0, 0, tl);
+    cornerBg(w - 1, 0, tr);
+    cornerBg(0, h - 1, bl);
+    cornerBg(w - 1, h - 1, br);
     const QRgb bg = qRgba((qRed(tl) + qRed(tr) + qRed(bl) + qRed(br)) / 4,
                           (qGreen(tl) + qGreen(tr) + qGreen(bl) + qGreen(br)) / 4,
                           (qBlue(tl) + qBlue(tr) + qBlue(bl) + qBlue(br)) / 4, 255);
