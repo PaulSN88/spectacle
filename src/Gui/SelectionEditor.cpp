@@ -625,18 +625,27 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
     }
 
     auto spectacleCore = SpectacleCore::instance();
-    spectacleCore->annotationDocument()->cropCanvas(d->selection->alignedRect(1), rotationAngle);
+    // завершающий путь: автообрезка фона (только при повороте) + канвас аннотаций
+    // со сдвигом векторов на оставшийся после обрезки offset
+    const QRectF alignedLogical = d->selection->alignedRect(1);
+    const auto finish = [&](QImage result) {
+        QPoint trim;
+        if (!qFuzzyIsNull(rotationAngle)) {
+            result = RotatedCrop::trimBackground(result, &trim);
+        }
+        spectacleCore->annotationDocument()->cropCanvas(alignedLogical.translated(trim), rotationAngle);
+        Q_EMIT spectacleCore->grabDone(result, actions);
+    };
 
     if (KWindowSystem::isPlatformX11()) {
         d->image.setDevicePixelRatio(qGuiApp->devicePixelRatio());
         if (!qFuzzyIsNull(rotationAngle)) {
-            Q_EMIT spectacleCore->grabDone(RotatedCrop::cropRect(d->image, d->selection->rectF(),
-                                                                 rotationAngle, qGuiApp->devicePixelRatio()),
-                                           actions);
+            finish(RotatedCrop::cropRect(d->image, d->selection->rectF(),
+                                         rotationAngle, qGuiApp->devicePixelRatio()));
         } else if (scaledCropRegion.size() != d->image.size()) {
-            Q_EMIT spectacleCore->grabDone(d->image.copy(scaledCropRegion), actions);
+            finish(d->image.copy(scaledCropRegion));
         } else {
-            Q_EMIT spectacleCore->grabDone(d->image, actions);
+            finish(d->image);
         }
     } else { // Wayland case
         // QGuiApplication::devicePixelRatio() is calculated by getting the highest screen DPI
@@ -677,7 +686,7 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
                                                              QRectF(0, 0, selectionSize.width(), selectionSize.height()),
                                                              rotationAngle, dpr);
                     }
-                    Q_EMIT spectacleCore->grabDone(screenOutput, actions);
+                    finish(screenOutput);
                     return true;
                 }
 
@@ -694,7 +703,7 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
                                            QRectF(0, 0, selectionSize.width(), selectionSize.height()),
                                            rotationAngle, maxDpr);
         }
-        Q_EMIT spectacleCore->grabDone(output, actions);
+        finish(output);
     }
 
     return true;

@@ -23,6 +23,7 @@ private Q_SLOTS:
     void testOutsideSourceTransparent();
     void testGeometryHelpers();
     void testSelectionRotation();
+    void testTrimBackground();
 
 private:
     // Синтетический «документ»: сетка + псевдотекст + цветные маркеры по углам rect.
@@ -279,6 +280,29 @@ void RotationTest::testSelectionRotation()
     sel.setRotation(0);
     QVERIFY(sel.contains(QPointF(50, 25)));
     QVERIFY(!sel.contains(QPointF(150, 25)));
+}
+
+void RotationTest::testTrimBackground()
+{
+    // тёмный фон со светлым документом внутри — клинья должны отрезаться
+    QImage img(200, 100, QImage::Format_ARGB32);
+    img.fill(qRgb(30, 28, 26));
+    QPainter p(&img);
+    p.fillRect(QRect(40, 20, 120, 60), Qt::white);
+    p.end();
+    QPoint off;
+    const QImage out = RotatedCrop::trimBackground(img, &off);
+    QVERIFY2(qAbs(out.width() - 120) <= 4 && qAbs(out.height() - 60) <= 4,
+             qPrintable(QStringLiteral("размер после обрезки %1x%2").arg(out.width()).arg(out.height())));
+    QVERIFY2(off.x() >= 36 && off.x() <= 44 && off.y() >= 16 && off.y() <= 24,
+             qPrintable(QStringLiteral("offset (%1,%2)").arg(off.x()).arg(off.y())));
+    // однотонный кроп (контента нет) — без изменений
+    QImage plain(80, 60, QImage::Format_ARGB32);
+    plain.fill(Qt::white);
+    QPoint off2;
+    const QImage out2 = RotatedCrop::trimBackground(plain, &off2);
+    QCOMPARE(out2.size(), plain.size());
+    QVERIFY(off2.isNull());
 }
 
 QTEST_MAIN(RotationTest)
