@@ -637,19 +637,17 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
     };
     // rectSrc — в пикселях source (на одном экране они локальные!), rectCanvas —
     // в глобальных координатах экранов (для векторов аннотаций)
+    // Итоговый размер = ровно рамка; угол обзора = angle + delta (доворот по
+    // контенту). Зона сэмплирования — рамка, повёрнутая на angle+delta: клинья
+    // вокруг выровненного листа получают реальный кадр внутри рамки.
     const auto finishExpanded = [&](const QImage &source, const QRectF &rectSrc,
                                     const QRectF &rectCanvas, qreal dpr) {
         const QImage probe = RotatedCrop::cropRect(source, rectSrc, rotationAngle, dpr);
         qreal delta = 0;
         RotatedCrop::straightenContent(probe, &delta);
-        const QSizeF bbox = RotatedCrop::boundingBox(rectSrc, rotationAngle).size();
-        const QRectF expandedSrc(rectSrc.center() - QPointF(bbox.width() / 2.0, bbox.height() / 2.0),
-                                 bbox);
-        QImage result = RotatedCrop::cropRect(source, expandedSrc, rotationAngle + delta, dpr);
+        QImage result = RotatedCrop::cropRect(source, rectSrc, rotationAngle + delta, dpr);
         result = RotatedCrop::flattenWhite(result); // вне экрана — белое
-        const QRectF expandedCanvas(rectCanvas.center() - QPointF(bbox.width() / 2.0, bbox.height() / 2.0),
-                                    bbox);
-        spectacleCore->annotationDocument()->cropCanvas(expandedCanvas, rotationAngle + delta);
+        spectacleCore->annotationDocument()->cropCanvas(rectCanvas, rotationAngle + delta);
         Q_EMIT spectacleCore->grabDone(result, actions);
     };
 
@@ -727,20 +725,18 @@ bool SelectionEditor::acceptSelection(ExportManager::Actions actions)
         const QImage probe = compositeOver(QRectF(selectionRect), maxDpr);
         qreal delta = 0;
         RotatedCrop::straightenContent(probe, &delta);
-        const QSizeF bbox = RotatedCrop::boundingBox(QRectF(selectionRect), rotationAngle).size();
-        const QPointF center = selectionRect.center();
-        const QPointF tl = center - QPointF(bbox.width() / 2.0, bbox.height() / 2.0);
-        const QRectF expanded(tl, bbox);
         if (!qFuzzyIsNull(rotationAngle) || !qFuzzyIsNull(delta)) {
-            // холст = bbox повёрнутого expanded-окна: поворотный кроп возьмёт
-            // из него все пиксели, клинья останутся реальным кадром
-            const QRectF big = RotatedCrop::boundingBox(expanded, rotationAngle + delta);
+            // холст = bbox повёрнутой рамки (зона сэмплирования целиком внутри),
+            // итог = сама рамка размера выделения, povёрнутая на angle+delta
+            const QRectF big = RotatedCrop::boundingBox(QRectF(selectionRect), rotationAngle + delta);
             const QImage composite = compositeOver(big, maxDpr);
-            QImage result = RotatedCrop::cropRect(composite,
-                                                  QRectF(expanded.topLeft() - big.topLeft(), bbox),
+            const QRectF selLocal(QRectF(selectionRect).topLeft() - big.topLeft(),
+                                  QSizeF(selectionSize));
+            QImage result = RotatedCrop::cropRect(composite, selLocal,
                                                   rotationAngle + delta, maxDpr);
             result = RotatedCrop::flattenWhite(result);
-            spectacleCore->annotationDocument()->cropCanvas(expanded, rotationAngle + delta);
+            spectacleCore->annotationDocument()->cropCanvas(QRectF(selectionRect),
+                                                            rotationAngle + delta);
             Q_EMIT spectacleCore->grabDone(result, actions);
         } else {
             finishPlain(probe);
