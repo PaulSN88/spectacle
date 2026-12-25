@@ -147,6 +147,11 @@ SpectacleCore::SpectacleCore(QObject *parent)
         } else if (remember == Settings::Always) {
             SelectionEditor::instance()->selection()->setRect(Settings::cropRegion());
         }
+        // отладочное выделение применять ПОСЛЕ обработки снимка, иначе
+        // rememberLastRectangularRegion перезатирает его (гонка при медленном захвате)
+        if (qEnvironmentVariableIsSet("SPECTACLE_DEBUG_SELECTION")) {
+            SelectionEditor::instance()->applyDebugSelection();
+        }
 
         initCaptureWindows(CaptureWindow::Image);
         SpectacleWindow::setVisibilityForAll(QWindow::FullScreen);
@@ -180,7 +185,12 @@ SpectacleCore::SpectacleCore(QObject *parent)
                 imgs.append(CanvasImage(img, QRectF(geo.topLeft(), geo.size())));
             }
             onScreensScreenshotTaken(imgs);
-            SelectionEditor::instance()->applyDebugSelection();
+            // Отладка: авто-принятие выделения через 2с (обход фокуса в автотестах)
+            if (qEnvironmentVariableIsSet("SPECTACLE_DEBUG_ACCEPT")) {
+                QTimer::singleShot(2000, this, [this]() {
+                    SelectionEditor::instance()->acceptSelection();
+                });
+            }
             // Отладочная аннотация: линия вдоль верхней стороны рамки
             if (qEnvironmentVariableIsSet("SPECTACLE_DEBUG_ANNOTATE")) {
                 const auto corners = SelectionEditor::instance()->selection()->corners();

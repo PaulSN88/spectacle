@@ -8,6 +8,9 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
 ./build.sh
+# cmake --install может пропустить копию бинарника («up-to-date» по размеру+времени) —
+# удаляем целевой файл, чтобы установка гарантированно скопировала свежий
+rm -f "$HOME/.local/bin/spectacle"
 cmake --install build
 
 APPDIR="$HOME/.local/share/applications"
